@@ -36,6 +36,17 @@
     "#f472b6",
     "#38bdf8",
   ];
+  const BOARD_CLEAR_PHRASES = [
+    "AWESOME!",
+    "GREAT JOB!",
+    "WAY TO GO!",
+    "AMAZING!",
+    "SUPERB!",
+    "EXCELLENT!",
+    "MATOU A PAU!",
+    "FANTASTIC!",
+    "WELL DONE!",
+  ];
   let audioCtx = null;
 
   const SHAPES = [
@@ -125,6 +136,17 @@
     "#f43f5e",
     "#a855f7",
   ];
+
+  // Temporary test window: only 4-block lines for ~10 minutes.
+  const TEST_LINE4_UNTIL = Date.now() + 10 * 60 * 1000;
+  const TEST_LINE4_SHAPES = [
+    [[1, 1, 1, 1]],
+    [[1], [1], [1], [1]],
+  ];
+
+  function getActiveShapes() {
+    return Date.now() < TEST_LINE4_UNTIL ? TEST_LINE4_SHAPES : SHAPES;
+  }
 
   function normalizeLeaderboard(entries) {
     if (!Array.isArray(entries)) return [];
@@ -226,7 +248,9 @@
     burnFlashes: [],
     burnEmbers: [],
     celebrationParticles: [],
+    celebrationLastTs: 0,
     clearBanner: null,
+    clearFlash: null,
     layout: {
       width: 0,
       height: 0,
@@ -267,16 +291,19 @@
     return arr;
   }
 
-  function createShape(shapeIndex, color) {
-    const matrix = cloneMatrix(SHAPES[shapeIndex]);
+  function createShape(shapeIndex, color, shapes = getActiveShapes()) {
+    const matrix = cloneMatrix(shapes[shapeIndex]);
     return { matrix, color };
   }
 
   function refillTrayIfNeeded() {
     if (state.tray.length === 0) {
+      const shapes = getActiveShapes();
       const roundColors = shuffled(SHAPE_COLORS).slice(0, 3);
-      const shapeIndices = shuffled([...Array(SHAPES.length).keys()]).slice(0, 3);
-      state.tray = shapeIndices.map((shapeIndex, i) => createShape(shapeIndex, roundColors[i]));
+      const shapeIndices = shuffled([...Array(shapes.length).keys()]);
+      state.tray = [0, 1, 2].map((i) =>
+        createShape(shapeIndices[i % shapeIndices.length], roundColors[i], shapes)
+      );
       computeTraySlots();
       checkGameOver();
     }
@@ -543,19 +570,13 @@
     return audioCtx;
   }
 
-  function playTadaSound() {
-    const ctxAudio = ensureAudio();
-    if (!ctxAudio) return;
-    if (ctxAudio.state === "suspended") {
-      ctxAudio.resume().catch(() => {});
-    }
-
+  function scheduleTadaNotes(ctxAudio) {
     const now = ctxAudio.currentTime;
     const notes = [
-      { freq: 523.25, start: 0, dur: 0.12 },
-      { freq: 659.25, start: 0.1, dur: 0.12 },
-      { freq: 783.99, start: 0.2, dur: 0.14 },
-      { freq: 1046.5, start: 0.32, dur: 0.45 },
+      { freq: 523.25, start: 0, dur: 0.14 },
+      { freq: 659.25, start: 0.1, dur: 0.14 },
+      { freq: 783.99, start: 0.2, dur: 0.16 },
+      { freq: 1046.5, start: 0.32, dur: 0.5 },
     ];
 
     notes.forEach(({ freq, start, dur }) => {
@@ -563,98 +584,137 @@
       const gain = ctxAudio.createGain();
       osc.type = "triangle";
       osc.frequency.setValueAtTime(freq, now + start);
-      gain.gain.setValueAtTime(0.0001, now + start);
-      gain.gain.exponentialRampToValueAtTime(0.22, now + start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+      gain.gain.setValueAtTime(0.001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.28, now + start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
       osc.connect(gain);
       gain.connect(ctxAudio.destination);
       osc.start(now + start);
-      osc.stop(now + start + dur + 0.02);
+      osc.stop(now + start + dur + 0.05);
     });
+  }
+
+  function playTadaSound() {
+    try {
+      const ctxAudio = ensureAudio();
+      if (!ctxAudio) return;
+      if (ctxAudio.state === "suspended") {
+        ctxAudio.resume().then(() => scheduleTadaNotes(ctxAudio)).catch(() => {});
+        return;
+      }
+      scheduleTadaNotes(ctxAudio);
+    } catch (error) {
+      console.warn("Failed to play board-clear sound:", error);
+    }
   }
 
   function spawnBoardClearCelebration() {
-    const now = performance.now();
-    const { width, height, boardX, boardY, boardW, boardH } = state.layout;
-    const originX = boardX + boardW / 2;
-    const originY = boardY + boardH / 2;
-    const particles = [];
+    try {
+      const now = performance.now();
+      const { width, height, boardX, boardY, boardW, boardH } = state.layout;
+      const originX = boardX + boardW / 2;
+      const originY = boardY + boardH / 2;
+      const particles = [];
 
-    for (let i = 0; i < 90; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const speed = 0.12 + Math.random() * 0.28;
-      particles.push({
-        kind: "confetti",
-        x: originX + (Math.random() - 0.5) * boardW * 0.35,
-        y: originY + (Math.random() - 0.5) * boardH * 0.2,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - (0.08 + Math.random() * 0.16),
-        rot: Math.random() * Math.PI * 2,
-        rotSpeed: (Math.random() - 0.5) * 0.02,
-        w: 6 + Math.random() * 8,
-        h: 3 + Math.random() * 4,
-        color: CELEBRATION_COLORS[i % CELEBRATION_COLORS.length],
-        born: now,
-        life: 1400 + Math.random() * 900,
-      });
+      for (let i = 0; i < 120; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 180 + Math.random() * 320;
+        particles.push({
+          kind: "confetti",
+          x: originX + (Math.random() - 0.5) * boardW * 0.5,
+          y: originY + (Math.random() - 0.5) * boardH * 0.35,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - (220 + Math.random() * 280),
+          rot: Math.random() * Math.PI * 2,
+          rotSpeed: (Math.random() - 0.5) * 10,
+          w: 8 + Math.random() * 10,
+          h: 4 + Math.random() * 5,
+          color: CELEBRATION_COLORS[i % CELEBRATION_COLORS.length],
+          age: 0,
+          life: 1.8 + Math.random() * 1.0,
+        });
+      }
+
+      for (let i = 0; i < 90; i++) {
+        particles.push({
+          kind: "sprinkle",
+          x: Math.random() * Math.max(width, 1),
+          y: -20 - Math.random() * Math.max(height * 0.35, 40),
+          vx: (Math.random() - 0.5) * 120,
+          vy: 260 + Math.random() * 340,
+          rot: Math.random() * Math.PI * 2,
+          rotSpeed: (Math.random() - 0.5) * 12,
+          w: 4 + Math.random() * 5,
+          h: 10 + Math.random() * 10,
+          color: CELEBRATION_COLORS[(i + 3) % CELEBRATION_COLORS.length],
+          age: 0,
+          life: 2.0 + Math.random() * 1.1,
+        });
+      }
+
+      state.celebrationParticles = particles;
+      state.celebrationLastTs = now;
+      state.clearBanner = {
+        start: now,
+        duration: 1800,
+        text: BOARD_CLEAR_PHRASES[Math.floor(Math.random() * BOARD_CLEAR_PHRASES.length)],
+      };
+      state.clearFlash = {
+        start: now,
+        duration: 700,
+      };
+    } catch (error) {
+      console.warn("Failed to spawn board-clear celebration:", error);
     }
-
-    for (let i = 0; i < 70; i++) {
-      particles.push({
-        kind: "sprinkle",
-        x: Math.random() * width,
-        y: -10 - Math.random() * height * 0.25,
-        vx: (Math.random() - 0.5) * 0.12,
-        vy: 0.18 + Math.random() * 0.28,
-        rot: Math.random() * Math.PI * 2,
-        rotSpeed: (Math.random() - 0.5) * 0.03,
-        w: 3 + Math.random() * 4,
-        h: 8 + Math.random() * 8,
-        color: CELEBRATION_COLORS[(i + 3) % CELEBRATION_COLORS.length],
-        born: now,
-        life: 1600 + Math.random() * 1000,
-      });
-    }
-
-    state.celebrationParticles = particles;
-    state.clearBanner = {
-      start: now,
-      duration: 1800,
-      text: "BOARD CLEAR! 2x",
-    };
   }
 
   function drawCelebrationEffects(now) {
-    state.celebrationParticles = state.celebrationParticles.filter(
-      (p) => now - p.born < p.life
-    );
+    if (!state.celebrationParticles) state.celebrationParticles = [];
 
-    state.celebrationParticles.forEach((p) => {
-      const age = now - p.born;
-      const lifeT = age / p.life;
-      const alpha = Math.max(0, 1 - lifeT);
-      const x = p.x + p.vx * age;
-      const y = p.y + p.vy * age + 0.00018 * age * age;
-      const rot = p.rot + p.rotSpeed * age;
+    const lastTs = state.celebrationLastTs || now;
+    const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
+    state.celebrationLastTs = now;
+
+    const alive = [];
+    for (let i = 0; i < state.celebrationParticles.length; i++) {
+      const p = state.celebrationParticles[i];
+      p.age += dt;
+      if (p.age >= p.life) continue;
+
+      p.vy += 520 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.rot += p.rotSpeed * dt;
+
+      const lifeT = p.age / p.life;
+      const alpha = Math.max(0, 1 - lifeT * lifeT);
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(x, y);
-      ctx.rotate(rot);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
       ctx.fillStyle = p.color;
-      if (p.kind === "confetti") {
-        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-      } else {
-        ctx.beginPath();
-        if (typeof ctx.roundRect === "function") {
-          ctx.roundRect(-p.w / 2, -p.h / 2, p.w, p.h, Math.min(2, p.w / 2));
-        } else {
-          ctx.rect(-p.w / 2, -p.h / 2, p.w, p.h);
-        }
-        ctx.fill();
-      }
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
       ctx.restore();
-    });
+      alive.push(p);
+    }
+    state.celebrationParticles = alive;
+
+    if (state.clearFlash) {
+      const age = now - state.clearFlash.start;
+      if (age >= state.clearFlash.duration) {
+        state.clearFlash = null;
+      } else {
+        const t = age / state.clearFlash.duration;
+        const alpha = Math.max(0, 0.45 * (1 - t));
+        const { boardX, boardY, boardW, boardH } = state.layout;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = "#fde68a";
+        ctx.fillRect(boardX - 8, boardY - 8, boardW + 16, boardH + 16);
+        ctx.restore();
+      }
+    }
 
     if (state.clearBanner) {
       const age = now - state.clearBanner.start;
@@ -662,24 +722,33 @@
         state.clearBanner = null;
       } else {
         const t = age / state.clearBanner.duration;
-        const fadeIn = Math.min(1, age / 180);
-        const fadeOut = Math.min(1, (state.clearBanner.duration - age) / 320);
+        const fadeIn = Math.min(1, age / 120);
+        const fadeOut = Math.min(1, (state.clearBanner.duration - age) / 280);
         const alpha = Math.min(fadeIn, fadeOut);
-        const scale = 1 + 0.08 * Math.sin(Math.min(1, t * 3) * Math.PI);
+        const pulse = 1 + 0.1 * Math.sin(Math.min(1, t * 4) * Math.PI);
         const { width, height, navbarH, isMobile } = state.layout;
-        const fontSize = Math.floor((isMobile ? 28 : 36) * scale);
-
+        const fontSize = Math.floor((isMobile ? 30 : 40) * pulse);
+        const y = navbarH + (height - navbarH) * 0.26;
+        const label = state.clearBanner.text;
         ctx.save();
         ctx.globalAlpha = alpha;
+        ctx.font = `bold ${fontSize}px Arial`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.font = `bold ${fontSize}px Arial`;
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = "#0f172a";
+        const textW = ctx.measureText(label).width;
+        const padX = 22;
+        const padY = 14;
+        drawRoundedRect(
+          width / 2 - textW / 2 - padX,
+          y - fontSize / 2 - padY,
+          textW + padX * 2,
+          fontSize + padY * 2,
+          14,
+          "rgba(15, 23, 42, 0.88)",
+          "#facc15"
+        );
         ctx.fillStyle = "#facc15";
-        const y = navbarH + (height - navbarH) * 0.28;
-        ctx.strokeText(state.clearBanner.text, width / 2, y);
-        ctx.fillText(state.clearBanner.text, width / 2, y);
+        ctx.fillText(label, width / 2, y);
         ctx.restore();
       }
     }
@@ -951,9 +1020,9 @@
     state.score += base + bonus;
 
     if (isBoardEmpty()) {
-      state.score *= 2;
       spawnBoardClearCelebration();
       playTadaSound();
+      state.score *= 2;
     }
 
     if (state.score > state.bestScore) state.bestScore = state.score;
@@ -1050,7 +1119,9 @@
     state.burnFlashes = [];
     state.burnEmbers = [];
     state.celebrationParticles = [];
+    state.celebrationLastTs = 0;
     state.clearBanner = null;
+    state.clearFlash = null;
     refillTrayIfNeeded();
   }
 
@@ -1158,7 +1229,6 @@
     drawBurnEffects(now);
     drawSidebar();
     drawDragOverlay();
-    drawCelebrationEffects(now);
 
     if (state.gameOver) {
       const { width, height, navbarH } = state.layout;
@@ -1171,6 +1241,9 @@
       ctx.fillText("No moves left", width / 2, height / 2 - 20);
       drawGameOverButtons();
     }
+
+    // Draw celebration last so confetti/banner stay visible above everything.
+    drawCelebrationEffects(now);
   }
 
   function loop() {
