@@ -17,7 +17,7 @@
   const MOBILE_BREAKPOINT = 820;
   const DESKTOP_BREAKPOINT = 1024;
   const MOBILE_LIFT_SCALE = 1.2;
-  const MOBILE_DRAG_SPEED = 1.2;
+  const MOBILE_DRAG_SPEED = 1.26;
   const SCORE_API_URL = "./api/scoreboard.php";
   const TOP_SCORES = 10;
   const BONUS_MAP = {
@@ -26,6 +26,17 @@
     4: 0.3,
     5: 0.5,
   };
+  const CELEBRATION_COLORS = [
+    "#facc15",
+    "#fb7185",
+    "#22d3ee",
+    "#a78bfa",
+    "#4ade80",
+    "#f97316",
+    "#f472b6",
+    "#38bdf8",
+  ];
+  let audioCtx = null;
 
   const SHAPES = [
     // 1 block
@@ -214,6 +225,8 @@
     tray: [],
     burnFlashes: [],
     burnEmbers: [],
+    celebrationParticles: [],
+    clearBanner: null,
     layout: {
       width: 0,
       height: 0,
@@ -513,6 +526,165 @@
     });
   }
 
+  function isBoardEmpty() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (state.board[r][c]) return false;
+      }
+    }
+    return true;
+  }
+
+  function ensureAudio() {
+    if (audioCtx) return audioCtx;
+    const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextCtor) return null;
+    audioCtx = new AudioContextCtor();
+    return audioCtx;
+  }
+
+  function playTadaSound() {
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+    if (ctxAudio.state === "suspended") {
+      ctxAudio.resume().catch(() => {});
+    }
+
+    const now = ctxAudio.currentTime;
+    const notes = [
+      { freq: 523.25, start: 0, dur: 0.12 },
+      { freq: 659.25, start: 0.1, dur: 0.12 },
+      { freq: 783.99, start: 0.2, dur: 0.14 },
+      { freq: 1046.5, start: 0.32, dur: 0.45 },
+    ];
+
+    notes.forEach(({ freq, start, dur }) => {
+      const osc = ctxAudio.createOscillator();
+      const gain = ctxAudio.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + start);
+      gain.gain.setValueAtTime(0.0001, now + start);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+      osc.connect(gain);
+      gain.connect(ctxAudio.destination);
+      osc.start(now + start);
+      osc.stop(now + start + dur + 0.02);
+    });
+  }
+
+  function spawnBoardClearCelebration() {
+    const now = performance.now();
+    const { width, height, boardX, boardY, boardW, boardH } = state.layout;
+    const originX = boardX + boardW / 2;
+    const originY = boardY + boardH / 2;
+    const particles = [];
+
+    for (let i = 0; i < 90; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.12 + Math.random() * 0.28;
+      particles.push({
+        kind: "confetti",
+        x: originX + (Math.random() - 0.5) * boardW * 0.35,
+        y: originY + (Math.random() - 0.5) * boardH * 0.2,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - (0.08 + Math.random() * 0.16),
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.02,
+        w: 6 + Math.random() * 8,
+        h: 3 + Math.random() * 4,
+        color: CELEBRATION_COLORS[i % CELEBRATION_COLORS.length],
+        born: now,
+        life: 1400 + Math.random() * 900,
+      });
+    }
+
+    for (let i = 0; i < 70; i++) {
+      particles.push({
+        kind: "sprinkle",
+        x: Math.random() * width,
+        y: -10 - Math.random() * height * 0.25,
+        vx: (Math.random() - 0.5) * 0.12,
+        vy: 0.18 + Math.random() * 0.28,
+        rot: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.03,
+        w: 3 + Math.random() * 4,
+        h: 8 + Math.random() * 8,
+        color: CELEBRATION_COLORS[(i + 3) % CELEBRATION_COLORS.length],
+        born: now,
+        life: 1600 + Math.random() * 1000,
+      });
+    }
+
+    state.celebrationParticles = particles;
+    state.clearBanner = {
+      start: now,
+      duration: 1800,
+      text: "BOARD CLEAR! 2x",
+    };
+  }
+
+  function drawCelebrationEffects(now) {
+    state.celebrationParticles = state.celebrationParticles.filter(
+      (p) => now - p.born < p.life
+    );
+
+    state.celebrationParticles.forEach((p) => {
+      const age = now - p.born;
+      const lifeT = age / p.life;
+      const alpha = Math.max(0, 1 - lifeT);
+      const x = p.x + p.vx * age;
+      const y = p.y + p.vy * age + 0.00018 * age * age;
+      const rot = p.rot + p.rotSpeed * age;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.fillStyle = p.color;
+      if (p.kind === "confetti") {
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      } else {
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(-p.w / 2, -p.h / 2, p.w, p.h, Math.min(2, p.w / 2));
+        } else {
+          ctx.rect(-p.w / 2, -p.h / 2, p.w, p.h);
+        }
+        ctx.fill();
+      }
+      ctx.restore();
+    });
+
+    if (state.clearBanner) {
+      const age = now - state.clearBanner.start;
+      if (age >= state.clearBanner.duration) {
+        state.clearBanner = null;
+      } else {
+        const t = age / state.clearBanner.duration;
+        const fadeIn = Math.min(1, age / 180);
+        const fadeOut = Math.min(1, (state.clearBanner.duration - age) / 320);
+        const alpha = Math.min(fadeIn, fadeOut);
+        const scale = 1 + 0.08 * Math.sin(Math.min(1, t * 3) * Math.PI);
+        const { width, height, navbarH, isMobile } = state.layout;
+        const fontSize = Math.floor((isMobile ? 28 : 36) * scale);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `bold ${fontSize}px Arial`;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "#0f172a";
+        ctx.fillStyle = "#facc15";
+        const y = navbarH + (height - navbarH) * 0.28;
+        ctx.strokeText(state.clearBanner.text, width / 2, y);
+        ctx.fillText(state.clearBanner.text, width / 2, y);
+        ctx.restore();
+      }
+    }
+  }
+
   function drawGrid() {
     const { boardX, boardY, boardW, boardH, cell } = state.layout;
     drawRoundedRect(boardX - 4, boardY - 4, boardW + 8, boardH + 8, 10, "#1e293b", "#334155");
@@ -777,6 +949,13 @@
     const bonusRate = BONUS_MAP[lineCount] || 0;
     const bonus = Math.round(base * bonusRate);
     state.score += base + bonus;
+
+    if (isBoardEmpty()) {
+      state.score *= 2;
+      spawnBoardClearCelebration();
+      playTadaSound();
+    }
+
     if (state.score > state.bestScore) state.bestScore = state.score;
   }
 
@@ -870,10 +1049,13 @@
     state.drag = null;
     state.burnFlashes = [];
     state.burnEmbers = [];
+    state.celebrationParticles = [];
+    state.clearBanner = null;
     refillTrayIfNeeded();
   }
 
   function onPointerDown(e) {
+    ensureAudio();
     const p = pointerFromEvent(e);
     state.pointer = p;
     if (state.currentScreen === "scoreboard") {
@@ -976,6 +1158,7 @@
     drawBurnEffects(now);
     drawSidebar();
     drawDragOverlay();
+    drawCelebrationEffects(now);
 
     if (state.gameOver) {
       const { width, height, navbarH } = state.layout;
