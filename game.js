@@ -137,17 +137,6 @@
     "#a855f7",
   ];
 
-  // Temporary test window: only 4-block lines for ~10 minutes.
-  const TEST_LINE4_UNTIL = Date.now() + 10 * 60 * 1000;
-  const TEST_LINE4_SHAPES = [
-    [[1, 1, 1, 1]],
-    [[1], [1], [1], [1]],
-  ];
-
-  function getActiveShapes() {
-    return Date.now() < TEST_LINE4_UNTIL ? TEST_LINE4_SHAPES : SHAPES;
-  }
-
   function normalizeLeaderboard(entries) {
     if (!Array.isArray(entries)) return [];
     return entries
@@ -291,19 +280,16 @@
     return arr;
   }
 
-  function createShape(shapeIndex, color, shapes = getActiveShapes()) {
-    const matrix = cloneMatrix(shapes[shapeIndex]);
+  function createShape(shapeIndex, color) {
+    const matrix = cloneMatrix(SHAPES[shapeIndex]);
     return { matrix, color };
   }
 
   function refillTrayIfNeeded() {
     if (state.tray.length === 0) {
-      const shapes = getActiveShapes();
       const roundColors = shuffled(SHAPE_COLORS).slice(0, 3);
-      const shapeIndices = shuffled([...Array(shapes.length).keys()]);
-      state.tray = [0, 1, 2].map((i) =>
-        createShape(shapeIndices[i % shapeIndices.length], roundColors[i], shapes)
-      );
+      const shapeIndices = shuffled([...Array(SHAPES.length).keys()]).slice(0, 3);
+      state.tray = shapeIndices.map((shapeIndex, i) => createShape(shapeIndex, roundColors[i]));
       computeTraySlots();
       checkGameOver();
     }

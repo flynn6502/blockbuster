@@ -1,0 +1,6 @@
+{
+  "force_include": [
+    "version.json",
+    ".htaccess"
+  ]
+}

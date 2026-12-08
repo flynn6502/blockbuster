@@ -2,7 +2,47 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- blockbuster-version-check -->
+    <script>
+    (function () {
+        var key = 'blockbuster_app_version';
+        var url = 'version.json';
+        function hardReload(next) {
+            var go = function () {
+                var base = location.pathname || './index.html';
+                location.replace(base + '?_v=' + encodeURIComponent(next) + '&t=' + Date.now());
+            };
+            if (window.caches && caches.keys) {
+                caches.keys()
+                    .then(function (keys) {
+                        return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                    })
+                    .then(go)
+                    .catch(go);
+                return;
+            }
+            go();
+        }
+        fetch(url + '?t=' + Date.now(), { cache: 'no-store' })
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (data) {
+                if (!data || !data.version) return;
+                var next = String(data.version);
+                var prev = localStorage.getItem(key);
+                if (prev && prev !== next) {
+                    localStorage.setItem(key, next);
+                    hardReload(next);
+                    return;
+                }
+                localStorage.setItem(key, next);
+            })
+            .catch(function () {});
+    })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <meta name="theme-color" content="#0f172a" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -13,13 +53,13 @@
     <meta property="og:image" content="./assets/blockbuster.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:alt" content="Blockbuster game cover" />
-    <link rel="icon" type="image/png" sizes="32x32" href="./assets/blockbuster.png?v=2" />
-    <link rel="icon" type="image/png" sizes="192x192" href="./assets/blockbuster.png?v=2" />
-    <link rel="shortcut icon" href="./assets/blockbuster.png?v=2" />
-    <link rel="apple-touch-icon" href="./assets/blockbuster.png?v=2" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./assets/blockbuster.png?v=2026.12.08.1856" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./assets/blockbuster.png?v=2026.12.08.1856" />
+    <link rel="shortcut icon" href="./assets/blockbuster.png?v=2026.12.08.1856" />
+    <link rel="apple-touch-icon" href="./assets/blockbuster.png?v=2026.12.08.1856" />
     <link rel="manifest" href="./manifest.json" />
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=2026.12.08.1856" />
   </head>
   <body>
     <canvas id="gameCanvas"></canvas>
@@ -51,6 +91,6 @@
       </div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="./game.js?v=phrases"></script>
+    <script src="./game.js?v=2026.12.08.1856"></script>
   </body>
 </html>
