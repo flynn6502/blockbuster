@@ -20,6 +20,7 @@
   const MOBILE_DRAG_SPEED = 1.26;
   const SCORE_API_URL = "./api/scoreboard.php";
   const TOP_SCORES = 10;
+  const GAME_SAVE_KEY = "blockbuster_in_progress";
   const BONUS_MAP = {
     2: 0.1,
     3: 0.2,
@@ -260,6 +261,7 @@
       boardH: 0,
       restartBtn: { x: 0, y: 0, w: 0, h: 0 },
       scoreboardBtn: { x: 0, y: 0, w: 0, h: 0 },
+      headerScoreboardBtn: { x: 0, y: 0, w: 0, h: 0 },
       backBtn: { x: 0, y: 0, w: 0, h: 0 },
     },
     drag: null,
@@ -392,6 +394,15 @@
       x: w - backBtnW - rightPadding,
       y: Math.floor((navbarH - buttonH) / 2),
     };
+    const headerScoreboardBtnW = isMobile
+      ? Math.max(86, Math.min(118, navbarH * 1.85))
+      : Math.max(104, Math.min(140, navbarH * 2.05));
+    const headerScoreboardBtn = {
+      w: headerScoreboardBtnW,
+      h: buttonH,
+      x: w - headerScoreboardBtnW - rightPadding,
+      y: Math.floor((navbarH - buttonH) / 2),
+    };
 
     state.layout = {
       width: w,
@@ -413,6 +424,7 @@
       boardH,
       restartBtn,
       scoreboardBtn,
+      headerScoreboardBtn,
       backBtn,
     };
 
@@ -806,6 +818,17 @@
 
     if (state.gameOver && !isMobile) {
       drawGameOverButtons();
+      return;
+    }
+
+    if (!state.gameOver) {
+      const btn = state.layout.headerScoreboardBtn;
+      drawRoundedRect(btn.x, btn.y, btn.w, btn.h, 10, "#0f766e", "#2dd4bf");
+      ctx.fillStyle = "#ecfeff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = `bold ${Math.floor(btn.h * (isMobile ? 0.32 : 0.38))}px Arial`;
+      ctx.fillText("Scoreboard", btn.x + btn.w / 2, btn.y + btn.h / 2 + 1);
     }
   }
 
@@ -1038,7 +1061,10 @@
     } else {
       addToLeaderboard("AAA", state.pendingLeaderboardScore)
         .then((accepted) => {
-          if (accepted !== null) state.scoreSubmitted = true;
+          if (accepted !== null) {
+            state.scoreSubmitted = true;
+            persistGame();
+          }
         });
     }
   }
@@ -1057,6 +1083,7 @@
     }
     if (!state.gameOver) {
       state.gameOver = true;
+      persistGame();
       submitScoreIfNeeded();
     }
   }
@@ -1093,6 +1120,75 @@
     return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
   }
 
+  function persistGame() {
+    try {
+      const payload = {
+        board: state.board.map((row) => row.slice()),
+        score: state.score,
+        gameOver: state.gameOver,
+        runStartBestScore: state.runStartBestScore,
+        scoreSubmitted: state.scoreSubmitted,
+        pendingLeaderboardScore: state.pendingLeaderboardScore,
+        tray: state.tray.map((shape) => ({
+          matrix: cloneMatrix(shape.matrix),
+          color: shape.color,
+        })),
+      };
+      localStorage.setItem(GAME_SAVE_KEY, JSON.stringify(payload));
+    } catch (error) {
+      console.warn("Failed to persist game:", error);
+    }
+  }
+
+  function restoreGame() {
+    try {
+      const raw = localStorage.getItem(GAME_SAVE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!data || !Array.isArray(data.board) || data.board.length !== ROWS) return false;
+      const tray = Array.isArray(data.tray) ? data.tray : [];
+      if (
+        data.board.some((row) => !Array.isArray(row) || row.length !== COLS) ||
+        tray.some((shape) => !shape || !Array.isArray(shape.matrix) || typeof shape.color !== "string")
+      ) {
+        return false;
+      }
+
+      state.board = data.board.map((row) => row.slice());
+      state.score = Math.max(0, Math.floor(Number(data.score) || 0));
+      state.gameOver = Boolean(data.gameOver);
+      state.runStartBestScore = Math.max(0, Math.floor(Number(data.runStartBestScore) || 0));
+      state.scoreSubmitted = Boolean(data.scoreSubmitted);
+      state.pendingLeaderboardScore = Math.max(0, Math.floor(Number(data.pendingLeaderboardScore) || 0));
+      state.tray = tray.map((shape) => ({
+        matrix: cloneMatrix(shape.matrix),
+        color: shape.color,
+      }));
+      state.drag = null;
+      state.currentScreen = "game";
+      computeTraySlots();
+      if (!state.tray.length) refillTrayIfNeeded();
+      return true;
+    } catch (error) {
+      console.warn("Failed to restore game:", error);
+      return false;
+    }
+  }
+
+  function openScoreboard() {
+    persistGame();
+    state.drag = null;
+    state.currentScreen = "scoreboard";
+    fetchScoreboardData()
+      .then((data) => {
+        state.leaderboard = data.leaderboard;
+        state.bestScore = data.bestScore;
+      })
+      .catch((error) => {
+        console.error("Failed to load scoreboard from server:", error);
+      });
+  }
+
   function resetGame() {
     state.board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
     state.score = 0;
@@ -1109,6 +1205,7 @@
     state.clearBanner = null;
     state.clearFlash = null;
     refillTrayIfNeeded();
+    persistGame();
   }
 
   function onPointerDown(e) {
@@ -1121,6 +1218,10 @@
       }
       return;
     }
+    if (!state.gameOver && pointInRect(p.x, p.y, state.layout.headerScoreboardBtn)) {
+      openScoreboard();
+      return;
+    }
     if (state.gameOver) {
       const gameOverButtons = getGameOverButtons();
       if (pointInRect(p.x, p.y, gameOverButtons.restartBtn)) {
@@ -1128,7 +1229,7 @@
         return;
       }
       if (pointInRect(p.x, p.y, gameOverButtons.scoreboardBtn)) {
-        state.currentScreen = "scoreboard";
+        openScoreboard();
         return;
       }
       return;
@@ -1170,6 +1271,7 @@
       refillTrayIfNeeded();
       if (!state.tray.length) refillTrayIfNeeded();
       checkGameOver();
+      persistGame();
     }
     state.drag = null;
   }
@@ -1239,30 +1341,51 @@
 
   function init() {
     resize();
-    refillTrayIfNeeded();
+    if (!restoreGame()) {
+      refillTrayIfNeeded();
+      persistGame();
+    }
 
     window.addEventListener("resize", resize);
+    window.addEventListener("pagehide", persistGame);
+    window.addEventListener("beforeunload", persistGame);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") persistGame();
+    });
+
+    const lockGesture = (e) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    document.addEventListener("gesturestart", lockGesture, { passive: false });
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        if (state.drag) lockGesture(e);
+      },
+      { passive: false }
+    );
+
     canvas.addEventListener("mousedown", onPointerDown);
     canvas.addEventListener("mousemove", onPointerMove);
     canvas.addEventListener("mouseup", onPointerUp);
     canvas.addEventListener("mouseleave", onPointerUp);
 
     canvas.addEventListener("touchstart", (e) => {
-      e.preventDefault();
+      lockGesture(e);
       onPointerDown(e);
-    });
+    }, { passive: false });
     canvas.addEventListener("touchmove", (e) => {
-      e.preventDefault();
+      lockGesture(e);
       onPointerMove(e);
-    });
+    }, { passive: false });
     canvas.addEventListener("touchend", (e) => {
-      e.preventDefault();
+      lockGesture(e);
       onPointerUp(e);
-    });
+    }, { passive: false });
     canvas.addEventListener("touchcancel", (e) => {
-      e.preventDefault();
+      lockGesture(e);
       onPointerUp(e);
-    });
+    }, { passive: false });
 
     initialsInputs.forEach((input, index) => {
       input.addEventListener("input", () => {
@@ -1295,6 +1418,7 @@
         const accepted = await addToLeaderboard(initials, score);
         if (accepted === null) return;
         state.scoreSubmitted = true;
+        persistGame();
         if (bootstrapModal) bootstrapModal.hide();
       });
     }
@@ -1302,8 +1426,12 @@
     fetchScoreboardData()
       .then((data) => {
         state.leaderboard = data.leaderboard;
-        state.bestScore = data.bestScore;
-        state.runStartBestScore = state.bestScore;
+        state.bestScore = Math.max(state.bestScore, data.bestScore);
+        const boardEmpty = !state.board.some((row) => row.some(Boolean));
+        if (state.score === 0 && boardEmpty && !state.gameOver) {
+          state.runStartBestScore = state.bestScore;
+        }
+        if (state.gameOver) submitScoreIfNeeded();
       })
       .catch((error) => {
         console.error("Failed to load scoreboard from server:", error);
