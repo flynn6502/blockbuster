@@ -21,6 +21,9 @@
   const SCORE_API_URL = "./api/scoreboard.php";
   const TOP_SCORES = 10;
   const GAME_SAVE_KEY = "blockbuster_in_progress";
+  const EASY_UNTIL_MOVES = 24;
+  const MODERATE_UNTIL_MOVES = 54;
+  const DIFFICULTY_LABELS = ["Easy", "Medium", "Hard"];
   const BONUS_MAP = {
     2: 0.1,
     3: 0.2,
@@ -227,6 +230,16 @@
   const state = {
     board: Array.from({ length: ROWS }, () => Array(COLS).fill(0)),
     score: 0,
+    moves: 0,
+    iq: 100,
+    difficulty: 0,
+    stats: {
+      linesCleared: 0,
+      multiClears: 0,
+      boardClears: 0,
+      holesLeft: 0,
+      occupancySum: 0,
+    },
     gameOver: false,
     currentScreen: "game",
     leaderboard: [],
@@ -284,14 +297,238 @@
 
   function createShape(shapeIndex, color) {
     const matrix = cloneMatrix(SHAPES[shapeIndex]);
-    return { matrix, color };
+    return { matrix, color, shapeIndex };
+  }
+
+  function cloneBoard(board = state.board) {
+    return board.map((row) => row.slice());
+  }
+
+  function shapeBlockCount(matrix) {
+    let count = 0;
+    for (let r = 0; r < matrix.length; r++) {
+      for (let c = 0; c < matrix[r].length; c++) {
+        if (matrix[r][c]) count += 1;
+      }
+    }
+    return count;
+  }
+
+  function shapeAwkwardness(matrix) {
+    const blocks = shapeBlockCount(matrix);
+    const rows = matrix.length;
+    const cols = matrix[0].length;
+    if (blocks >= 9) return 3;
+    if (blocks === 4 && ((rows === 2 && cols === 3) || (rows === 3 && cols === 2))) return 2;
+    if (blocks >= 4) return 1;
+    return 0;
+  }
+
+  function currentDifficulty(moves = state.moves) {
+    if (moves < EASY_UNTIL_MOVES) return 0;
+    if (moves < MODERATE_UNTIL_MOVES) return 1;
+    return 2;
+  }
+
+  function canPlaceOnBoard(board, matrix, row, col) {
+    for (let r = 0; r < matrix.length; r++) {
+      for (let c = 0; c < matrix[r].length; c++) {
+        if (!matrix[r][c]) continue;
+        const rr = row + r;
+        const cc = col + c;
+        if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) return false;
+        if (board[rr][cc]) return false;
+      }
+    }
+    return true;
+  }
+
+  function countPlacements(board, matrix) {
+    let count = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (canPlaceOnBoard(board, matrix, r, c)) count += 1;
+      }
+    }
+    return count;
+  }
+
+  function applyMatrix(board, matrix, row, col, color = 1) {
+    for (let r = 0; r < matrix.length; r++) {
+      for (let c = 0; c < matrix[r].length; c++) {
+        if (matrix[r][c]) board[row + r][col + c] = color;
+      }
+    }
+  }
+
+  function countClearsOnBoard(board) {
+    let lines = 0;
+    for (let r = 0; r < ROWS; r++) {
+      if (board[r].every((v) => v)) lines += 1;
+    }
+    for (let c = 0; c < COLS; c++) {
+      let full = true;
+      for (let r = 0; r < ROWS; r++) {
+        if (!board[r][c]) {
+          full = false;
+          break;
+        }
+      }
+      if (full) lines += 1;
+    }
+    return lines;
+  }
+
+  function boardOccupancy(board = state.board) {
+    let filled = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (board[r][c]) filled += 1;
+      }
+    }
+    return filled / (ROWS * COLS);
+  }
+
+  function countHoles(board = state.board) {
+    let holes = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (board[r][c]) continue;
+        const up = r === 0 || board[r - 1][c];
+        const down = r === ROWS - 1 || board[r + 1][c];
+        const left = c === 0 || board[r][c - 1];
+        const right = c === COLS - 1 || board[r][c + 1];
+        if (up && down && left && right) holes += 1;
+      }
+    }
+    return holes;
+  }
+
+  function trayLineHelp(board, matrices) {
+    for (const matrix of matrices) {
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (!canPlaceOnBoard(board, matrix, r, c)) continue;
+          const next = cloneBoard(board);
+          applyMatrix(next, matrix, r, c);
+          if (countClearsOnBoard(next) > 0) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function shapeWeight(shapeIndex, difficulty) {
+    const matrix = SHAPES[shapeIndex];
+    const blocks = shapeBlockCount(matrix);
+    const awkward = shapeAwkwardness(matrix);
+    if (difficulty === 0) {
+      if (blocks <= 3) return 8;
+      if (blocks === 4 && awkward === 0) return 4;
+      if (awkward >= 2) return 1;
+      return 2;
+    }
+    if (difficulty === 1) {
+      if (blocks <= 2) return 3;
+      if (awkward >= 2) return 4;
+      return 5;
+    }
+    if (blocks <= 2) return 1;
+    if (awkward >= 2) return 7;
+    if (blocks >= 9) return 6;
+    return 4;
+  }
+
+  function weightedShapeIndex(difficulty) {
+    const weights = SHAPES.map((_, i) => shapeWeight(i, difficulty));
+    const total = weights.reduce((sum, w) => sum + w, 0);
+    let roll = Math.random() * total;
+    for (let i = 0; i < weights.length; i++) {
+      roll -= weights[i];
+      if (roll <= 0) return i;
+    }
+    return weights.length - 1;
+  }
+
+  function scoreTrayCandidate(indices, difficulty) {
+    const matrices = indices.map((i) => SHAPES[i]);
+    const playable = matrices.filter((matrix) => countPlacements(state.board, matrix) > 0).length;
+    const avgBlocks = matrices.reduce((sum, matrix) => sum + shapeBlockCount(matrix), 0) / matrices.length;
+    const awkward = matrices.reduce((sum, matrix) => sum + shapeAwkwardness(matrix), 0);
+    const lineHelp = trayLineHelp(state.board, matrices);
+    const occupancy = boardOccupancy();
+
+    if (playable === 0) return -1000;
+
+    if (difficulty === 0) {
+      return playable * 40 + (lineHelp ? 25 : 0) - avgBlocks * 4 - awkward * 6;
+    }
+    if (difficulty === 1) {
+      return playable * 22 + (playable >= 2 ? 10 : 0) + (lineHelp ? 8 : 0) + avgBlocks * 2 + awkward * 3;
+    }
+    const tightBonus = occupancy > 0.45 ? (playable === 1 ? 18 : 0) : 0;
+    return playable * 10 + avgBlocks * 6 + awkward * 8 + tightBonus - (lineHelp ? 6 : 0);
+  }
+
+  function generateTrayShapes() {
+    const difficulty = currentDifficulty();
+    state.difficulty = difficulty;
+    let best = null;
+    let bestScore = -Infinity;
+    const attempts = difficulty === 0 ? 28 : 22;
+
+    for (let i = 0; i < attempts; i++) {
+      const indices = [0, 1, 2].map(() => weightedShapeIndex(difficulty));
+      const score = scoreTrayCandidate(indices, difficulty);
+      if (score > bestScore) {
+        bestScore = score;
+        best = indices;
+      }
+    }
+
+    if (!best || bestScore < 0) {
+      const fitting = SHAPES.map((matrix, index) => ({ matrix, index }))
+        .filter((entry) => countPlacements(state.board, entry.matrix) > 0)
+        .map((entry) => entry.index);
+      best = [0, 1, 2].map((i) => (fitting.length ? fitting[i % fitting.length] : weightedShapeIndex(difficulty)));
+    }
+
+    const roundColors = shuffled(SHAPE_COLORS).slice(0, 3);
+    return best.map((shapeIndex, i) => createShape(shapeIndex, roundColors[i]));
+  }
+
+  function iqLabel(iq) {
+    if (iq >= 130) return "Genius";
+    if (iq >= 120) return "Brilliant";
+    if (iq >= 110) return "Sharp";
+    if (iq >= 90) return "Average";
+    return "Developing";
+  }
+
+  function updateIq() {
+    const moves = Math.max(1, state.moves);
+    const stats = state.stats;
+    const clearRate = stats.linesCleared / moves;
+    const comboRate = stats.multiClears / moves;
+    const survival = Math.min(1, moves / 80);
+    const avgOccupancy = stats.occupancySum / moves;
+    const spaceControl = 1 - avgOccupancy;
+    const holePenalty = Math.min(1, stats.holesLeft / Math.max(4, moves));
+    const phaseBonus = currentDifficulty() * 5 + Math.min(8, stats.boardClears * 3);
+    const raw =
+      86 +
+      clearRate * 95 +
+      comboRate * 42 +
+      survival * 16 +
+      spaceControl * 14 -
+      holePenalty * 18 +
+      phaseBonus;
+    state.iq = Math.round(Math.max(70, Math.min(145, raw)));
   }
 
   function refillTrayIfNeeded() {
     if (state.tray.length === 0) {
-      const roundColors = shuffled(SHAPE_COLORS).slice(0, 3);
-      const shapeIndices = shuffled([...Array(SHAPES.length).keys()]).slice(0, 3);
-      state.tray = shapeIndices.map((shapeIndex, i) => createShape(shapeIndex, roundColors[i]));
+      state.tray = generateTrayShapes();
       computeTraySlots();
       checkGameOver();
     }
@@ -806,6 +1043,15 @@
     const leftLabel = state.currentScreen === "scoreboard" ? "Scoreboard" : `Score: ${state.score}`;
     ctx.fillText(leftLabel, 14, navbarH / 2);
 
+    if (state.currentScreen !== "scoreboard") {
+      ctx.fillStyle = "#fde68a";
+      ctx.textAlign = "center";
+      ctx.font = `bold ${Math.floor(navbarH * (isMobile ? 0.28 : 0.32))}px Arial`;
+      ctx.fillText(`IQ ${state.iq}`, width / 2, navbarH / 2);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.textAlign = "left";
+    }
+
     if (state.currentScreen === "scoreboard") {
       drawRoundedRect(backBtn.x, backBtn.y, backBtn.w, backBtn.h, 10, "#1d4ed8", "#60a5fa");
       ctx.fillStyle = "#eff6ff";
@@ -1027,11 +1273,14 @@
     const bonusRate = BONUS_MAP[lineCount] || 0;
     const bonus = Math.round(base * bonusRate);
     state.score += base + bonus;
+    state.stats.linesCleared += lineCount;
+    if (lineCount >= 2) state.stats.multiClears += 1;
 
     if (isBoardEmpty()) {
       spawnBoardClearCelebration();
       playTadaSound();
       state.score *= 2;
+      state.stats.boardClears += 1;
     }
 
     if (state.score > state.bestScore) state.bestScore = state.score;
@@ -1125,6 +1374,10 @@
       const payload = {
         board: state.board.map((row) => row.slice()),
         score: state.score,
+        moves: state.moves,
+        iq: state.iq,
+        difficulty: state.difficulty,
+        stats: { ...state.stats },
         gameOver: state.gameOver,
         runStartBestScore: state.runStartBestScore,
         scoreSubmitted: state.scoreSubmitted,
@@ -1156,6 +1409,16 @@
 
       state.board = data.board.map((row) => row.slice());
       state.score = Math.max(0, Math.floor(Number(data.score) || 0));
+      state.moves = Math.max(0, Math.floor(Number(data.moves) || 0));
+      state.iq = Math.max(70, Math.min(145, Math.floor(Number(data.iq) || 100)));
+      state.difficulty = currentDifficulty(state.moves);
+      state.stats = {
+        linesCleared: Math.max(0, Math.floor(Number(data.stats?.linesCleared) || 0)),
+        multiClears: Math.max(0, Math.floor(Number(data.stats?.multiClears) || 0)),
+        boardClears: Math.max(0, Math.floor(Number(data.stats?.boardClears) || 0)),
+        holesLeft: Math.max(0, Math.floor(Number(data.stats?.holesLeft) || 0)),
+        occupancySum: Math.max(0, Number(data.stats?.occupancySum) || 0),
+      };
       state.gameOver = Boolean(data.gameOver);
       state.runStartBestScore = Math.max(0, Math.floor(Number(data.runStartBestScore) || 0));
       state.scoreSubmitted = Boolean(data.scoreSubmitted);
@@ -1192,6 +1455,16 @@
   function resetGame() {
     state.board = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
     state.score = 0;
+    state.moves = 0;
+    state.iq = 100;
+    state.difficulty = 0;
+    state.stats = {
+      linesCleared: 0,
+      multiClears: 0,
+      boardClears: 0,
+      holesLeft: 0,
+      occupancySum: 0,
+    };
     state.gameOver = false;
     state.runStartBestScore = state.bestScore;
     state.scoreSubmitted = false;
@@ -1267,6 +1540,10 @@
     const pos = boardPosFromPointer(shape, visual.x, visual.y);
     if (canPlace(shape, pos.row, pos.col)) {
       place(shape, pos.row, pos.col);
+      state.moves += 1;
+      state.stats.holesLeft = countHoles();
+      state.stats.occupancySum += boardOccupancy();
+      updateIq();
       state.tray = state.tray.filter((s) => s !== shape);
       refillTrayIfNeeded();
       if (!state.tray.length) refillTrayIfNeeded();
@@ -1326,7 +1603,13 @@
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = "bold 34px Arial";
-      ctx.fillText("No moves left", width / 2, height / 2 - 20);
+      ctx.fillText("No moves left", width / 2, height / 2 - 48);
+      ctx.fillStyle = "#fde68a";
+      ctx.font = `bold ${state.layout.isMobile ? 22 : 26}px Arial`;
+      ctx.fillText(`IQ ${state.iq} · ${iqLabel(state.iq)}`, width / 2, height / 2 - 8);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "bold 16px Arial";
+      ctx.fillText(`${state.moves} moves · ${DIFFICULTY_LABELS[state.difficulty]}`, width / 2, height / 2 + 22);
       drawGameOverButtons();
     }
 
